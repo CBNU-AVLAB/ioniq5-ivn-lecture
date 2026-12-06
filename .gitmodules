@@ -1,0 +1,3 @@
+[submodule "vecu"]
+	path = vecu
+	url = https://github.com/CBNU-AVLAB/ioniq5-vecu.git

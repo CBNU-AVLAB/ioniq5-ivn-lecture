@@ -1,0 +1,8 @@
+# Host Python environment for the lab (.venv). Created by scripts/smoke_test.sh.
+# The vECU itself runs in a container and does not use this file.
+
+python-can>=4.0
+cantools>=39
+can-isotp>=2.0, <3
+udsoncan>=1.21, <2
+msgpack>=1.0

@@ -1,0 +1,32 @@
+# ── Environment configuration ────────────────────────────────
+.env
+.env.local
+
+# ── Python ───────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# ── Large artifacts ──────────────────────────────────────────
+*.tar
+*.tar.gz
+*.tar.zst
+
+# ── Logs and recordings ──────────────────────────────────────
+*.log
+candump-*.log
+
+# ── Editor / OS ──────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# ── Driving challenge leaderboard (per laptop) ───────────────
+board.json
+class_board.json

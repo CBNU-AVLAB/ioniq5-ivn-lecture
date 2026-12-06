@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<!--
+  @copyright Chungbuk National University, Autonomous Vehicle Laboratory, 2026.
+             Licensed under the PolyForm Noncommercial License 1.0.0. See LICENSE-CODE.
+             SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+  @file      track.html
+  @brief     Driving challenge: figure-eight track view, lap judge state and leaderboard
+
+  @date      2026-12-05 created by Junhyeok Seo (jun2342@chungbuk.ac.kr)
+-->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>CAN 드라이빙 챌린지</title>
+<style>
+  :root { --navy: #13276F; --bg: #f3f4f7; --line: #d6d9e0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", "Malgun Gothic", sans-serif; background: var(--bg); color: #1d2433; }
+  header { background: var(--navy); color: #fff; padding: 10px 18px; display: flex; align-items: baseline; gap: 14px; }
+  header h1 { font-size: 18px; margin: 0; }
+  header span { opacity: .8; font-size: 13px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; padding: 14px; height: calc(100vh - 44px); }
+  #view { background: #6f9a5b; border-radius: 6px; width: 100%; height: 100%; display: block; }
+  aside { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; }
+  .panel h2 { font-size: 13px; margin: 0 0 8px; color: var(--navy); letter-spacing: .02em; }
+  #state { font-size: 20px; font-weight: 600; }
+  #state.running { color: #0b7a3b; } #state.done { color: var(--navy); } #state.out { color: #c62828; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin-top: 8px; }
+  .grid div { font-size: 12px; color: #5b6475; }
+  .grid b { display: block; font-size: 24px; color: #1d2433; font-variant-numeric: tabular-nums; }
+  #result { margin-top: 8px; font-size: 14px; min-height: 1.4em; }
+  .board { flex: 1; overflow: auto; min-height: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 5px 4px; border-bottom: 1px solid #eceef2; text-align: right; }
+  th:nth-child(2), td:nth-child(2) { text-align: left; }
+  th { color: #5b6475; font-weight: 600; }
+  tr.dnf td { color: #9aa1ad; }
+  .rule { font-size: 12px; color: #5b6475; line-height: 1.5; }
+  #conn { margin-left: auto; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CAN 드라이빙 챌린지</h1><span>1차선 8자 트랙</span>
+  <span id="conn">연결 중…</span>
+</header>
+<main>
+  <canvas id="view"></canvas>
+  <aside>
+    <div class="panel">
+      <h2>현재 주행</h2>
+      <div id="state">대기</div>
+      <div class="grid">
+        <div>이름<b id="name">-</b></div>
+        <div>시간 (초)<b id="time">0.00</b></div>
+        <div>속도 (km/h)<b id="speed">0.0</b></div>
+        <div>차선 이탈<b id="deps">0</b></div>
+      </div>
+      <div id="result"></div>
+    </div>
+    <div class="panel board">
+      <h2>기록판 (이름별 최고 기록)</h2>
+      <table>
+        <thead><tr><th>#</th><th>이름</th><th>이탈</th><th>시간</th><th>시도</th></tr></thead>
+        <tbody id="board"></tbody>
+      </table>
+    </div>
+    <div class="panel rule" id="rules"></div>
+    <div class="panel rule" id="collector" hidden></div>
+  </aside>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const canvas = $("view");
+const ctx = canvas.getContext("2d");
+let geo = null, live = null, trail = [], lastState = "", runKey = "";
+
+// ── world (m, y up) -> screen (px) ──────────────────────────────────
+let scale = 1, ox = 0, oy = 0;
+function fit() {
+  const r = canvas.getBoundingClientRect();
+  canvas.width = r.width * devicePixelRatio;
+  canvas.height = r.height * devicePixelRatio;
+  if (!geo) return;
+  const xs = geo.centerline.map((p) => p[0]), ys = geo.centerline.map((p) => p[1]);
+  const pad = geo.lane + 4;
+  const minX = Math.min(...xs) - pad, maxX = Math.max(...xs) + pad;
+  const minY = Math.min(...ys) - pad, maxY = Math.max(...ys) + pad;
+  scale = Math.min(canvas.width / (maxX - minX), canvas.height / (maxY - minY));
+  ox = canvas.width / 2 - scale * (minX + maxX) / 2;
+  oy = canvas.height / 2 + scale * (minY + maxY) / 2;
+}
+const sx = (x) => ox + x * scale;
+const sy = (y) => oy - y * scale;
+
+function pathCenterline() {
+  ctx.beginPath();
+  geo.centerline.forEach(([x, y], i) => (i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y))));
+  ctx.closePath();
+}
+
+function gateLine(g, color, width, dash) {
+  const [cx, cy] = g.center, [ax, ay] = g.along, h = g.half;
+  ctx.save();
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+  ctx.beginPath();
+  ctx.moveTo(sx(cx - ay * h), sy(cy + ax * h));
+  ctx.lineTo(sx(cx + ay * h), sy(cy - ax * h));
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawTrack() {
+  ctx.lineJoin = "round";
+  pathCenterline(); ctx.strokeStyle = "#fff"; ctx.lineWidth = (geo.lane + 0.4) * scale; ctx.stroke();
+  pathCenterline(); ctx.strokeStyle = "#4a4f5a"; ctx.lineWidth = (geo.lane - 0.2) * scale; ctx.stroke();
+  pathCenterline(); ctx.strokeStyle = "#f2c230"; ctx.lineWidth = Math.max(1, 0.15 * scale);
+  ctx.setLineDash([1.5 * scale, 1.5 * scale]); ctx.stroke(); ctx.setLineDash([]);
+  // start / finish: checkered, checkpoints: thin dashed
+  gateLine(geo.gates.finish, "#fff", 0.6 * scale);
+  gateLine(geo.gates.finish, "#111", 0.6 * scale, [0.5 * scale, 0.5 * scale]);
+  for (const k of ["cp1", "cp2"]) {
+    const passed = live && live.judge.passed.includes(k);
+    gateLine(geo.gates[k], passed ? "#2ecc71" : "#cfd4dc", 0.25 * scale, [0.6 * scale, 0.4 * scale]);
+  }
+  // direction arrows along the centerline
+  ctx.fillStyle = "rgba(255,255,255,.55)";
+  const n = geo.centerline.length;
+  for (let i = 20; i < n; i += 60) {
+    const [x0, y0] = geo.centerline[i], [x1, y1] = geo.centerline[(i + 1) % n];
+    const a = Math.atan2(-(y1 - y0), x1 - x0);
+    ctx.save(); ctx.translate(sx(x0), sy(y0)); ctx.rotate(a);
+    ctx.beginPath(); ctx.moveTo(0.9 * scale, 0); ctx.lineTo(-0.6 * scale, 0.6 * scale);
+    ctx.lineTo(-0.6 * scale, -0.6 * scale); ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+}
+
+function drawCar(p, out) {
+  const c = geo.car, h = (p.heading * Math.PI) / 180;
+  ctx.save();
+  ctx.translate(sx(p.x), sy(p.y));
+  ctx.rotate(-h);
+  ctx.fillStyle = out ? "#e53935" : "#1e63d6";
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = Math.max(1, 0.12 * scale);
+  ctx.fillRect(-c.rear * scale, -c.half_w * scale, (c.front + c.rear) * scale, 2 * c.half_w * scale);
+  ctx.strokeRect(-c.rear * scale, -c.half_w * scale, (c.front + c.rear) * scale, 2 * c.half_w * scale);
+  ctx.fillStyle = "#cfe0ff";                                  // windshield marks the front
+  ctx.fillRect((c.front - 1.6) * scale, -0.7 * c.half_w * scale, 0.5 * scale, 1.4 * c.half_w * scale);
+  ctx.restore();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!geo) return;
+  drawTrack();
+  ctx.lineWidth = Math.max(1, 0.2 * scale);
+  for (let i = 1; i < trail.length; i++) {
+    ctx.strokeStyle = trail[i].out ? "rgba(229,57,53,.9)" : "rgba(30,99,214,.7)";
+    ctx.beginPath(); ctx.moveTo(sx(trail[i - 1].x), sy(trail[i - 1].y));
+    ctx.lineTo(sx(trail[i].x), sy(trail[i].y)); ctx.stroke();
+  }
+  if (live) drawCar(live.pose, live.judge.out && live.judge.state === "running");
+}
+
+// ── panels ──────────────────────────────────────────────────────────
+const STATE_TEXT = { idle: "대기", armed: "출발 대기 (출발선을 지나면 시작)", running: "주행 중", done: "완료" };
+
+function showLive(d) {
+  live = d;
+  const j = d.judge, p = d.pose;
+  $("conn").textContent = p.connected ? "vECU 연결됨" : "vECU 연결 안 됨 (run_vecu.sh?)";
+  const key = j.state === "idle" ? "" : j.name + "|" + (j.state === "armed" ? "a" : "r");
+  if (j.state === "armed" && runKey !== key) trail = [];      // a new run started
+  runKey = key;
+  if (j.state === "running") trail.push({ x: p.x, y: p.y, out: j.out });
+  $("state").textContent = j.state === "running" && j.out ? "차선 이탈!" : STATE_TEXT[j.state];
+  $("state").className = j.state === "running" && j.out ? "out" : j.state;
+  $("name").textContent = j.name || "-";
+  $("time").textContent = j.elapsed.toFixed(2);
+  $("speed").textContent = p.speed.toFixed(1);
+  $("deps").textContent = j.departures;
+  const r = j.result;
+  $("result").textContent = !r ? "" : r.finished
+    ? `완주: 이탈 ${r.departures}회, ${r.time_s.toFixed(2)}초`
+    : `완주 실패: ${r.reason}`;
+  if (j.state === "done" && lastState !== "done") loadBoard();
+  const c = d.collector;
+  $("collector").hidden = !c.url;
+  $("collector").textContent = c.url ? `반 기록판: ${c.url}${c.sent ? " · " + c.sent : ""}` : "";
+  lastState = j.state;
+}
+
+async function loadBoard() {
+  const rows = await (await fetch("/api/board")).json();
+  $("board").innerHTML = rows.map((r, i) => r.finished
+    ? `<tr><td>${i + 1}</td><td>${esc(r.name)}</td><td><b>${r.departures}</b></td><td>${r.time_s.toFixed(2)}</td><td>${r.tries}</td></tr>`
+    : `<tr class="dnf"><td>-</td><td>${esc(r.name)}</td><td colspan="2">${esc(r.reason)}</td><td>${r.tries}</td></tr>`).join("");
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function start() {
+  geo = await (await fetch("/api/track")).json();
+  $("rules").innerHTML =
+    `트랙 한 바퀴 ${geo.length} m, 차선 폭 ${geo.lane} m. 출발선을 지나는 순간부터 시간을 잽니다.<br>` +
+    `차의 네 모서리 중 하나라도 차선 밖으로 나가면 이탈 1회 (초기화 없음).<br>` +
+    `순위: 이탈이 적은 순, 같으면 랩 타임이 짧은 순. ${geo.rules.time_limit_s}초 안에 못 돌면 완주 실패.`;
+  fit(); loadBoard();
+  const es = new EventSource("/api/live");
+  es.onmessage = (e) => showLive(JSON.parse(e.data));
+  es.onerror = () => ($("conn").textContent = "트랙 서버 연결 끊김");
+  (function loop() { draw(); requestAnimationFrame(loop); })();
+}
+addEventListener("resize", fit);
+start();
+</script>
+</body>
+</html>
