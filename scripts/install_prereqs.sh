@@ -9,6 +9,8 @@
 # @date      2026-12-05 created by Junhyeok Seo (jun2342@chungbuk.ac.kr)
 #
 # Installs everything the lab needs from the Ubuntu archive. Run it once, inside WSL.
+# If Docker Engine is already installed from Docker's own repository (docker-ce), that
+# Docker is kept: docker-ce and Ubuntu's docker.io cannot be installed together.
 #
 #     ./scripts/install_prereqs.sh
 #
@@ -18,7 +20,7 @@
 
 set -euo pipefail
 
-PACKAGES=(docker.io docker-compose-v2 can-utils python3-venv git)
+PACKAGES=(can-utils python3-venv git)
 
 if [ -f /.dockerenv ]; then
     echo "Error: this was run inside a container. Run it from an Ubuntu (WSL) terminal."
@@ -27,6 +29,20 @@ fi
 
 if ! grep -qs 'VERSION_ID="24.04"' /etc/os-release; then
     echo "Warning: this lab was tested on Ubuntu 24.04. Continuing anyway."
+fi
+
+# docker-ce (download.docker.com) needs containerd.io, which conflicts with the containerd
+# that docker.io needs, so apt refuses to install docker.io next to it. Keep whichever is there.
+if dpkg -s docker-ce >/dev/null 2>&1; then
+    echo "Docker Engine from Docker's repository (docker-ce) is installed. Keeping it."
+    if ! dpkg -s docker-compose-plugin >/dev/null 2>&1; then
+        PACKAGES+=(docker-compose-plugin)
+    fi
+elif dpkg -s docker.io >/dev/null 2>&1; then
+    echo "Docker Engine from the Ubuntu archive (docker.io) is installed. Keeping it."
+    PACKAGES+=(docker-compose-v2)
+else
+    PACKAGES=(docker.io docker-compose-v2 "${PACKAGES[@]}")
 fi
 
 echo "== Installing: ${PACKAGES[*]} =="

@@ -91,6 +91,10 @@ the Windows drive are slow from WSL and lose their execute permission.
 It installs Docker Engine, Docker Compose v2, can-utils and python3-venv from the Ubuntu
 archive, and lets you run `docker` without `sudo`.
 
+If Docker Engine is already installed from Docker's own repository (`docker-ce`), the
+script keeps it and installs only the rest. Do not remove it: `docker-ce` and Ubuntu's
+`docker.io` cannot be installed together, and either one works for this lab.
+
 That last change applies only after you log in again. When the script asks you to:
 
 1. close every Ubuntu window,
@@ -240,6 +244,7 @@ whether the class leaderboard answers, and the track page shows whether each lap
 | `candump: vcan0: No such device` | `./scripts/setup_vcan.sh` (it disappears when WSL restarts) |
 | `permission denied ... docker.sock` | You have not logged in again since Step 5. `wsl --shutdown` in PowerShell, reopen |
 | `Cannot connect to the Docker daemon` | `sudo systemctl start docker` |
+| `containerd.io : Conflicts: containerd` | Docker is already installed from Docker's repository. `git pull`, then run `./scripts/install_prereqs.sh` again |
 | `docker` points to Docker Desktop | Turn off WSL integration for Ubuntu in Docker Desktop, or quit Docker Desktop |
 | The image pull is very slow | Ask for the image tar, put it in `~`, run `./scripts/smoke_test.sh` again |
 | `Permission denied` on `./scripts/*.sh` | `bash scripts/smoke_test.sh` (it restores the permissions) |
